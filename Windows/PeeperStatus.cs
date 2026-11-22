@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Objects.SubKinds;
@@ -15,14 +14,16 @@ namespace UselessPlayerInfo.Windows;
 public class PeeperStatus : ThemedWindow
 {
     private const byte DetrimentalCategory = 2;
-    private const long MoodlesRefreshMs = 500;
+    private const long RefreshMs = 500;
     private static readonly Vector2 IconSize = new(24, 32);
 
     private string name = "";
     private uint homeWorldId;
     private string homeWorld = "";
-    private List<MoodlesIpc.Moodle> moodles = [];
-    private long moodlesAt;
+    private bool inRange;
+    private List<Effect> buffs = [];
+    private List<Effect> debuffs = [];
+    private long refreshedAt;
 
     public PeeperStatus()
         : base("Useless Status Effects###UselessPeeperStatus", ImGuiWindowFlags.NoFocusOnAppearing)
@@ -42,8 +43,10 @@ public class PeeperStatus : ThemedWindow
         homeWorldId = watcher.HomeWorldId;
         homeWorld = watcher.HomeWorld;
         WindowName = $"{name} - Status Effects###UselessPeeperStatus";
-        moodles = [];
-        moodlesAt = 0;
+        inRange = false;
+        buffs = [];
+        debuffs = [];
+        refreshedAt = 0;
         IsOpen = true;
     }
 
@@ -51,27 +54,20 @@ public class PeeperStatus : ThemedWindow
     {
         ImGui.TextUnformatted($"{name} «{homeWorld}»");
 
-        var player = TargetWatch.FindNearby(name, homeWorldId);
-        if (player == null)
+        var now = Environment.TickCount64;
+        if (refreshedAt == 0 || now - refreshedAt >= RefreshMs)
+        {
+            refreshedAt = now;
+            Refresh();
+        }
+
+        if (!inRange)
         {
             ImGui.TextDisabled("Out of range. Status effects show while the player is nearby.");
             return;
         }
 
-        var now = Environment.TickCount64;
-        if (now - moodlesAt >= MoodlesRefreshMs)
-        {
-            moodlesAt = now;
-            moodles = MoodlesIpc.Read(player);
-        }
-
-        var effects = Read(player);
-        foreach (var moodle in moodles)
-        {
-            effects.Add(new Effect(moodle.Title, moodle.Description, moodle.Icon, moodle.Stacks, moodle.Remaining, moodle.Negative, true, moodle.Applier));
-        }
-
-        if (effects.Count == 0)
+        if (buffs.Count == 0 && debuffs.Count == 0)
         {
             ImGui.TextDisabled("No status effects.");
             return;
@@ -83,13 +79,35 @@ public class PeeperStatus : ThemedWindow
             return;
         }
 
-        DrawSection("Buffs", effects.Where(e => !e.Detrimental));
-        DrawSection("Debuffs", effects.Where(e => e.Detrimental));
+        DrawSection("Buffs", buffs);
+        DrawSection("Debuffs", debuffs);
     }
 
-    private static void DrawSection(string heading, IEnumerable<Effect> effects)
+    private void Refresh()
     {
-        var list = effects.ToList();
+        var player = TargetWatch.FindNearby(name, homeWorldId);
+        inRange = player != null;
+        buffs = [];
+        debuffs = [];
+        if (player == null)
+        {
+            return;
+        }
+
+        var effects = Read(player);
+        foreach (var moodle in MoodlesIpc.Read(player))
+        {
+            effects.Add(new Effect(moodle.Title, moodle.Description, moodle.Icon, moodle.Stacks, moodle.Remaining, moodle.Negative, true, moodle.Applier));
+        }
+
+        foreach (var effect in effects)
+        {
+            (effect.Detrimental ? debuffs : buffs).Add(effect);
+        }
+    }
+
+    private void DrawSection(string heading, List<Effect> list)
+    {
         if (list.Count == 0)
         {
             return;
@@ -105,7 +123,7 @@ public class PeeperStatus : ThemedWindow
         }
     }
 
-    private static void DrawEffect(Effect effect)
+    private void DrawEffect(Effect effect)
     {
         var size = IconSize * ImGuiHelpers.GlobalScale;
         var icon = Plugin.TextureProvider.GetFromGameIcon(new GameIconLookup(effect.Icon)).GetWrapOrEmpty();
@@ -115,10 +133,11 @@ public class PeeperStatus : ThemedWindow
         using (ImRaii.Group())
         {
             ImGui.TextUnformatted(effect.Stacks > 1 ? $"{effect.Name} x{effect.Stacks}" : effect.Name);
-            if (effect.Remaining > 0)
+            var remaining = effect.Remaining - (Environment.TickCount64 - refreshedAt) / 1000f;
+            if (effect.Remaining > 0 && remaining > 0)
             {
                 ImGui.SameLine();
-                ImGui.TextDisabled(FormatTime(effect.Remaining));
+                ImGui.TextDisabled(FormatTime(remaining));
             }
 
             if (effect.IsMoodle)

@@ -18,6 +18,10 @@ internal sealed class TargetWatch : IDisposable
     private readonly Configuration config;
     private readonly List<Watcher> watchers = new();
     private readonly HashSet<(string Name, uint WorldId)> hidden = new();
+    private readonly HashSet<Watcher> targetable = new();
+    private readonly HashSet<Watcher> targeting = new();
+    private Dictionary<ulong, Seen> seen = new();
+    private Dictionary<ulong, Seen> seenNext = new();
     private DateTime nextCheck = DateTime.MinValue;
 
     public IReadOnlyList<Watcher> Watchers => watchers;
@@ -41,14 +45,26 @@ internal sealed class TargetWatch : IDisposable
         Plugin.ClientState.TerritoryChanged -= OnTerritoryChanged;
     }
 
-    public void Clear() => watchers.Clear();
+    public void Clear()
+    {
+        foreach (var watcher in watchers)
+        {
+            watcher.Listed = false;
+        }
 
-    public void Remove(Watcher watcher) => watchers.Remove(watcher);
+        watchers.Clear();
+    }
+
+    public void Remove(Watcher watcher)
+    {
+        watcher.Listed = false;
+        watchers.Remove(watcher);
+    }
 
     public void Hide(Watcher watcher)
     {
         hidden.Add((watcher.Name, watcher.HomeWorldId));
-        watchers.Remove(watcher);
+        Remove(watcher);
     }
 
     public void ClearHidden() => hidden.Clear();
@@ -76,26 +92,65 @@ internal sealed class TargetWatch : IDisposable
 
     private void OnLogout(int type, int code)
     {
-        watchers.Clear();
+        Clear();
         hidden.Clear();
+        seen.Clear();
     }
 
     private void OnTerritoryChanged(uint territoryId)
     {
+        seen.Clear();
         if (config.PeeperClearOnZoneChange)
         {
-            watchers.Clear();
+            Clear();
         }
     }
 
     private bool IsIgnored(Watcher watcher)
         => (config.PeeperIgnoreParty && watcher.IsPartyMember) || (config.PeeperIgnoreFriends && watcher.IsFriend);
 
-    private static unsafe void ReadIds(IPlayerCharacter player, Watcher watcher)
+    private static unsafe ulong ReadContentId(IPlayerCharacter player)
+        => ((Character*)player.Address)->ContentId;
+
+    private static unsafe ulong ReadAccountId(IPlayerCharacter player)
+        => ((Character*)player.Address)->AccountId;
+
+    private Watcher? Match(IPlayerCharacter player, ulong contentId, bool isTargeting)
     {
-        var character = (Character*)player.Address;
-        watcher.ContentId = character->ContentId;
-        watcher.AccountId = character->AccountId;
+        var objectId = player.GameObjectId;
+        if (seen.TryGetValue(objectId, out var previous) && previous.ContentId == contentId)
+        {
+            if (previous.Watcher is { Listed: true } known)
+            {
+                seenNext[objectId] = previous;
+                return known;
+            }
+
+            if (previous.Watcher == null && !isTargeting)
+            {
+                seenNext[objectId] = previous;
+                return null;
+            }
+        }
+
+        var name = player.Name.TextValue;
+        var worldId = player.HomeWorld.RowId;
+        var watcher = watchers.FirstOrDefault(w => w.Name == name && w.HomeWorldId == worldId);
+
+        if (watcher == null && isTargeting && !hidden.Contains((name, worldId)))
+        {
+            watcher = new Watcher
+            {
+                Name = name,
+                HomeWorldId = worldId,
+                HomeWorld = player.HomeWorld.Value.Name.ToString(),
+                Listed = true,
+            };
+            watchers.Insert(0, watcher);
+        }
+
+        seenNext[objectId] = new Seen(contentId, watcher);
+        return watcher;
     }
 
     private void OnUpdate(IFramework framework)
@@ -114,8 +169,9 @@ internal sealed class TargetWatch : IDisposable
             return;
         }
 
-        var targetable = new HashSet<Watcher>();
-        var targeting = new HashSet<Watcher>();
+        targetable.Clear();
+        targeting.Clear();
+        seenNext.Clear();
 
         foreach (var player in Plugin.ObjectTable.PlayerObjects.OfType<IPlayerCharacter>())
         {
@@ -124,24 +180,11 @@ internal sealed class TargetWatch : IDisposable
                 continue;
             }
 
-            var key = (player.Name.TextValue, player.HomeWorld.RowId);
-            var watcher = watchers.FirstOrDefault(w => w.Name == key.Item1 && w.HomeWorldId == key.Item2);
             var isTargeting = player.TargetObjectId == localPlayer.GameObjectId;
-
-            if (watcher == null)
+            var contentId = ReadContentId(player);
+            if (Match(player, contentId, isTargeting) is not { } watcher)
             {
-                if (!isTargeting || hidden.Contains(key))
-                {
-                    continue;
-                }
-
-                watcher = new Watcher
-                {
-                    Name = key.Item1,
-                    HomeWorldId = key.Item2,
-                    HomeWorld = player.HomeWorld.Value.Name.ToString(),
-                };
-                watchers.Insert(0, watcher);
+                continue;
             }
 
             if (IsTargetable(player, localPlayer))
@@ -149,9 +192,17 @@ internal sealed class TargetWatch : IDisposable
                 targetable.Add(watcher);
             }
 
-            ReadIds(player, watcher);
+            watcher.ContentId = contentId;
+            watcher.AccountId = ReadAccountId(player);
             watcher.Level = player.Level;
-            watcher.Job = player.ClassJob.Value.Abbreviation.ToString();
+
+            var jobId = player.ClassJob.RowId;
+            if (jobId != watcher.JobId || watcher.Job.Length == 0)
+            {
+                watcher.JobId = jobId;
+                watcher.Job = player.ClassJob.Value.Abbreviation.ToString();
+            }
+
             watcher.IsPartyMember = player.StatusFlags.HasFlag(StatusFlags.PartyMember) || player.StatusFlags.HasFlag(StatusFlags.AllianceMember);
             watcher.IsFriend = player.StatusFlags.HasFlag(StatusFlags.Friend);
 
@@ -171,18 +222,36 @@ internal sealed class TargetWatch : IDisposable
             }
         }
 
+        (seen, seenNext) = (seenNext, seen);
+
         foreach (var watcher in watchers)
         {
             watcher.IsTargetable = targetable.Contains(watcher);
             watcher.IsTargeting = targeting.Contains(watcher);
         }
 
-        watchers.RemoveAll(IsIgnored);
+        watchers.RemoveAll(Drop);
 
         if (watchers.Count > config.PeeperMaxEntries)
         {
+            for (var i = config.PeeperMaxEntries; i < watchers.Count; i++)
+            {
+                watchers[i].Listed = false;
+            }
+
             watchers.RemoveRange(config.PeeperMaxEntries, watchers.Count - config.PeeperMaxEntries);
         }
+    }
+
+    private bool Drop(Watcher watcher)
+    {
+        if (!IsIgnored(watcher))
+        {
+            return false;
+        }
+
+        watcher.Listed = false;
+        return true;
     }
 
     private void MoveToTop(Watcher watcher)
@@ -201,9 +270,13 @@ internal sealed class Watcher
     public ulong ContentId { get; set; }
     public ulong AccountId { get; set; }
     public byte Level { get; set; }
+    public uint JobId { get; set; }
     public string Job { get; set; } = "";
     public bool IsTargeting { get; set; }
     public bool IsTargetable { get; set; }
     public bool IsPartyMember { get; set; }
     public bool IsFriend { get; set; }
+    internal bool Listed { get; set; }
 }
+
+internal readonly record struct Seen(ulong ContentId, Watcher? Watcher);
