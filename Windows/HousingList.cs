@@ -94,15 +94,10 @@ public class HousingListWindow : ThemedWindow
 
         using (ImRaii.Disabled(string.IsNullOrWhiteSpace(newName)))
         {
-            if (ImGui.Button("Add Current Location") && TrySaveCurrent(newName, true, out _))
+            if (ImGui.Button("Add Current Location") && TrySaveCurrent(newName, out _))
             {
                 newName = "";
             }
-        }
-
-        if (Housing.GetCurrentLocation() is { } current && FindSaved(current) is { } existing)
-        {
-            Widgets.WrappedColored(Widgets.WarningColor, $"Already saved as \"{existing.Name}\".");
         }
     }
 
@@ -300,18 +295,12 @@ public class HousingListWindow : ThemedWindow
         };
     }
 
-    public bool TrySaveCurrent(string name, bool allowDuplicate, out string message)
+    public bool TrySaveCurrent(string name, out string message)
     {
         var location = Housing.GetCurrentLocation();
         if (location == null)
         {
             message = "You must be on a plot or in an apartment/private room to save a location.";
-            return false;
-        }
-
-        if (!allowDuplicate && FindSaved(location) is { } existing)
-        {
-            message = $"This location is already saved as \"{existing.Name}\".";
             return false;
         }
 

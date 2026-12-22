@@ -208,10 +208,10 @@ public sealed class Plugin : IDalamudPlugin
                 PeeperListWindow.Toggle();
                 break;
             case SaveHouseCMD:
-                PrintSaveResult(HousingListWindow.TrySaveCurrent(args, false, out var houseMessage), houseMessage);
+                PrintSaveResult(HousingListWindow.TrySaveCurrent(args, out var houseMessage), houseMessage);
                 break;
             case SaveSpotCMD:
-                PrintSaveResult(SpotListWindow.TrySaveCurrent(args, false, out var spotMessage), spotMessage);
+                PrintSaveResult(SpotListWindow.TrySaveCurrent(args, out var spotMessage), spotMessage);
                 break;
             default:
                 break;

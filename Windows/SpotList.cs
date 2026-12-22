@@ -94,15 +94,10 @@ public class SpotListWindow : ThemedWindow
 
         using (ImRaii.Disabled(string.IsNullOrWhiteSpace(newName)))
         {
-            if (ImGui.Button("Add Current Spot") && TrySaveCurrent(newName, true, out _))
+            if (ImGui.Button("Add Current Spot") && TrySaveCurrent(newName, out _))
             {
                 newName = "";
             }
-        }
-
-        if (FindSaved(current) is { } existing)
-        {
-            Widgets.WrappedColored(Widgets.WarningColor, $"Already saved as \"{existing.Name}\".");
         }
     }
 
@@ -281,18 +276,12 @@ public class SpotListWindow : ThemedWindow
         };
     }
 
-    public bool TrySaveCurrent(string name, bool allowDuplicate, out string message)
+    public bool TrySaveCurrent(string name, out string message)
     {
         var spot = OpenWorld.GetCurrentSpot();
         if (spot == null)
         {
             message = "Spots can't be saved inside houses, apartments or rooms.";
-            return false;
-        }
-
-        if (!allowDuplicate && FindSaved(spot) is { } existing)
-        {
-            message = $"This spot is already saved as \"{existing.Name}\".";
             return false;
         }
 
