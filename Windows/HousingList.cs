@@ -219,6 +219,7 @@ public class HousingListWindow : ThemedWindow
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextWrapped(loc.Name);
+            
             if (!string.IsNullOrEmpty(loc.Notes))
             {
                 if (plugin.Configuration.ShowHousingNotes)
@@ -237,7 +238,20 @@ public class HousingListWindow : ThemedWindow
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextWrapped(Housing.Describe(loc));
+            
+            if (ImGui.IsItemHovered())
+            {
+                ImGui.SetTooltip("Right click to copy address.");
+            }
 
+            if (ImGui.BeginPopupContextItem($"LocationContext_{loc.Name}"))
+            {
+                if (ImGui.MenuItem("Copy Address"))
+                    ImGui.SetClipboardText(Housing.Describe(loc));
+
+                ImGui.EndPopup();
+            }
+            
             ImGui.TableNextColumn();
             if (Widgets.IconButton(FontAwesomeIcon.Copy, "Copy shareable code"))
             {
