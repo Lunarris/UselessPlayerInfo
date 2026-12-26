@@ -7,8 +7,8 @@
     <Platforms>AnyCPU;x64</Platforms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RepositoryUrl></RepositoryUrl>
-    <AssemblyVersion>0.1.0.4</AssemblyVersion>
-    <FileVersion>0.1.0.4</FileVersion>
+    <AssemblyVersion>0.1.0.5</AssemblyVersion>
+    <FileVersion>0.1.0.5</FileVersion>
     <Description>A plugin for displaying useless information. </Description>
     <PackageProjectUrl>https://github.com/DetanShi/UselessPlayerInfo</PackageProjectUrl>
     <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
@@ -84,5 +84,7 @@
   <ItemGroup>
     <Folder Include="Functions\" />
   </ItemGroup>
+
+  <Import Project="..\..\LunarTheme\LunarTheme.props" />
 
 </Project>

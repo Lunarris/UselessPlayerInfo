@@ -161,7 +161,8 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        Theme.Update(SettingsWindow.Preview ?? Configuration);
+        var themeConfig = SettingsWindow.Preview ?? Configuration;
+        Theme.Update(themeConfig.UseTheme, themeConfig.ThemeScheme);
         WindowSystem.Draw();
     }
 
